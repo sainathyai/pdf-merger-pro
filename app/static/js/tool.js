@@ -20,19 +20,24 @@ document.addEventListener('DOMContentLoaded', function () {
   let sortable = null;
 
   // ── DOM refs ───────────────────────────────────────────────
-  const dropzone      = document.getElementById('sidebarDropzone');
-  const fileInput     = document.getElementById('toolFileInput');
-  const sidebarList   = document.getElementById('sidebarFileList');
-  const sidebarHint   = document.getElementById('sidebarEmptyHint');
-  const previewEmpty  = document.getElementById('previewEmpty');
-  const pageGrid      = document.getElementById('pageGrid');
-  const actionBar     = document.getElementById('toolActionBar');
-  const actionHint    = document.getElementById('actionHint');
-  const outputName    = document.getElementById('toolOutputName');
-  const btnMerge      = document.getElementById('btnMerge');
-  const btnMergeLabel = document.getElementById('btnMergeLabel');
-  const btnSplit      = document.getElementById('btnSplit');
-  const btnClear      = document.getElementById('btnClear');
+  const dropzone         = document.getElementById('sidebarDropzone');
+  const fileInput        = document.getElementById('toolFileInput');
+  const sidebarList      = document.getElementById('sidebarFileList');
+  const sidebarHint      = document.getElementById('sidebarEmptyHint');
+  const previewEmpty     = document.getElementById('previewEmpty');
+  const toolContentRow   = document.getElementById('toolContentRow');
+  const pageGrid         = document.getElementById('pageGrid');
+  const actionBar        = document.getElementById('toolActionBar');
+  const actionHint       = document.getElementById('actionHint');
+  const outputName       = document.getElementById('toolOutputName');
+  const btnMerge         = document.getElementById('btnMerge');
+  const btnMergeLabel    = document.getElementById('btnMergeLabel');
+  const btnSplit         = document.getElementById('btnSplit');
+  const btnEdit          = document.getElementById('btnEdit');
+  const btnClear         = document.getElementById('btnClear');
+  const viewerPlaceholder = document.getElementById('viewerPlaceholder');
+  const viewerImg        = document.getElementById('viewerImg');
+  const viewerLabel      = document.getElementById('viewerLabel');
 
   if (!dropzone) return;
 
@@ -158,12 +163,35 @@ document.addEventListener('DOMContentLoaded', function () {
         <span class="ptc-file">${_esc(_shortName(originalName))}</span>
       </div>`;
 
-    div.addEventListener('click', () => toggleSelect(div));
+    div.addEventListener('click', () => {
+      showInViewer(pages.find(p => p.uid === div.dataset.uid));
+      toggleSelect(div);
+    });
     div.addEventListener('keydown', e => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleSelect(div); }
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        showInViewer(pages.find(p => p.uid === div.dataset.uid));
+        toggleSelect(div);
+      }
     });
 
     return div;
+  }
+
+  // ── Show page in big viewer ────────────────────────────────
+  function showInViewer(page) {
+    viewerPlaceholder.classList.add('hidden');
+    if (page && page.thumbSrc) {
+      viewerImg.src = 'data:image/jpeg;base64,' + page.thumbSrc;
+      viewerImg.alt = 'Page ' + (page.pageIndex + 1) + ' from ' + page.originalName;
+      viewerImg.classList.remove('hidden');
+    } else {
+      viewerImg.classList.add('hidden');
+    }
+    if (page) {
+      viewerLabel.textContent = 'Page ' + (page.pageIndex + 1) + ' — ' + page.originalName;
+      viewerLabel.classList.remove('hidden');
+    }
   }
 
   // ── Toggle page selection ──────────────────────────────────
@@ -220,7 +248,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
     sidebarHint.classList.toggle('hidden', hasFiles || sidebarList.children.length > 0);
     previewEmpty.classList.toggle('hidden', hasPages);
-    pageGrid.classList.toggle('hidden', !hasPages);
+    toolContentRow.classList.toggle('hidden', !hasPages);
     actionBar.classList.toggle('hidden', !hasFiles);
 
     refreshActionState();
@@ -231,6 +259,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const fileCount = uploadedFiles.length;
 
     btnMerge.disabled = fileCount === 0;
+    btnEdit.disabled = fileCount === 0;
     btnSplit.disabled = selectedPages.length === 0;
 
     // Dynamic merge button label
@@ -263,39 +292,7 @@ document.addEventListener('DOMContentLoaded', function () {
     btnMergeLabel.textContent = 'Processing…';
 
     try {
-      let resultId, filename, msg;
-
-      if (uploadedFiles.length === 1) {
-        // Single file — apply current page order
-        const fileId = uploadedFiles[0].fileId;
-        const pageOrder = _currentPageOrder(fileId);
-
-        const resp = await fetch('/api/reorder', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ file_id: fileId, page_order: pageOrder }),
-        });
-        const data = await resp.json();
-        if (!resp.ok) throw new Error(data.error || 'Failed');
-        resultId = data.result_id;
-        filename  = outName + '.pdf';
-        msg = data.page_count + ' pages saved.';
-
-      } else {
-        // Multiple files — merge in sidebar order
-        const orderedIds = uploadedFiles.map(f => f.fileId);
-        const resp = await fetch('/api/merge', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ file_ids: orderedIds, output_name: outName }),
-        });
-        const data = await resp.json();
-        if (!resp.ok) throw new Error(data.error || 'Failed');
-        resultId = data.result_id;
-        filename  = data.filename || outName + '.pdf';
-        msg = data.page_count + ' pages across ' + uploadedFiles.length + ' files merged.';
-      }
-
+      const { resultId, filename, msg } = await buildResult(outName);
       Toast.success('Done!', msg);
       Utils.triggerDownload(resultId, filename);
 
@@ -307,6 +304,57 @@ document.addEventListener('DOMContentLoaded', function () {
       refreshActionState();
     }
   });
+
+  // ── Open the combined result in Edit & Sign ────────────────
+  btnEdit.addEventListener('click', async function () {
+    if (uploadedFiles.length === 0) return;
+    const outName = (outputName.value || 'output').trim();
+    btnEdit.disabled = true;
+    try {
+      const { resultId } = await buildResult(outName);
+      window.location.href = '/edit?file=' + encodeURIComponent(resultId) + '&name=' + encodeURIComponent(outName);
+    } catch (err) {
+      Toast.error('Failed', err.message);
+      refreshActionState();
+    }
+  });
+
+  // ── Build the output PDF on the server ─────────────────────
+  async function buildResult(outName) {
+    let resultId, filename, msg;
+
+    if (uploadedFiles.length === 1) {
+      // Single file — apply current page order
+      const fileId = uploadedFiles[0].fileId;
+      const pageOrder = _currentPageOrder(fileId);
+
+      const resp = await fetch('/api/reorder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file_id: fileId, page_order: pageOrder }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || 'Failed');
+      resultId = data.result_id;
+      filename  = outName + '.pdf';
+      msg = data.page_count + ' pages saved.';
+
+    } else {
+      // Multiple files — merge in sidebar order
+      const orderedIds = uploadedFiles.map(f => f.fileId);
+      const resp = await fetch('/api/merge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file_ids: orderedIds, output_name: outName }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || 'Failed');
+      resultId = data.result_id;
+      filename  = data.filename || outName + '.pdf';
+      msg = data.page_count + ' pages across ' + uploadedFiles.length + ' files merged.';
+    }
+    return { resultId, filename, msg };
+  }
 
   // ── Extract selected pages ─────────────────────────────────
   btnSplit.addEventListener('click', async function () {
@@ -356,6 +404,10 @@ document.addEventListener('DOMContentLoaded', function () {
     pageGrid.innerHTML = '';
     sidebarList.innerHTML = '';
     if (sortable) { sortable.destroy(); sortable = null; }
+    // Reset viewer
+    viewerImg.classList.add('hidden');
+    viewerLabel.classList.add('hidden');
+    viewerPlaceholder.classList.remove('hidden');
     refreshUI();
   });
 

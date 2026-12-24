@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 
-{% block title %}PDF Pro — Workspace{% endblock %}
+{% set heads = {"all": ("All tools", "Upload PDFs from the left panel to preview and organize your pages"), "merge": ("Merge PDFs", "Add two or more PDFs on the left. Drag files or pages into order, then merge."), "split": ("Split a PDF", "Add a PDF on the left, click the pages you want, then extract them."), "reorder": ("Reorder pages", "Add a PDF on the left, drag the pages into the order you want, then save.")} %}
+{% set head = heads[mode or 'all'] %}
+{% block title %}{{ head[0] if mode and mode != 'all' else 'Workspace' }} — PDF Pro{% endblock %}
 
 {% block content %}
 <div class="tool-workspace">
@@ -38,36 +40,59 @@
 
   </aside>
 
-  <!-- ── Right Preview ── -->
+  <!-- ── Right Panel ── -->
   <div class="tool-main">
 
-    <!-- Empty state -->
+    <!-- Empty state (shown when no pages) -->
     <div class="preview-empty-state" id="previewEmpty">
       <svg width="60" height="60" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.75" aria-hidden="true">
         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
         <polyline points="14 2 14 8 20 8"/>
         <line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
       </svg>
-      <h3>No files loaded</h3>
-      <p>Upload PDFs from the left panel to preview and organize your pages</p>
+      <h3>{{ head[0] }}</h3>
+      <p>{{ head[1] }}</p>
       <ul class="preview-tip-list">
         <li>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
-          Drag pages to reorder them
+          Drag tiles to reorder pages
         </li>
         <li>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-          Click pages to select for extraction
+          Click a tile to preview &amp; select for extraction
         </li>
+{% if mode in ('all', 'merge') %}
         <li>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18"/></svg>
           Merge multiple files into one
         </li>
+        {% endif %}
       </ul>
     </div>
 
-    <!-- Page grid -->
-    <div class="page-preview-grid" id="pageGrid" role="list" aria-label="PDF pages"></div>
+    <!-- Content row: tile strip + big viewer (hidden until pages loaded) -->
+    <div class="tool-content-row hidden" id="toolContentRow">
+
+      <!-- Vertical tile strip -->
+      <div class="page-strip">
+        <div class="page-preview-grid" id="pageGrid" role="list" aria-label="PDF pages"></div>
+      </div>
+
+      <!-- Big page viewer -->
+      <div class="page-viewer" id="pageViewer">
+        <div class="page-viewer-placeholder" id="viewerPlaceholder">
+          <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.75" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="15" y2="17"/>
+          </svg>
+          <p>Click any page tile to preview it here</p>
+        </div>
+        <img class="page-viewer-img hidden" id="viewerImg" src="" alt="">
+        <p class="page-viewer-label hidden" id="viewerLabel"></p>
+      </div>
+
+    </div>
 
     <!-- Action bar (hidden until files loaded) -->
     <div class="tool-action-bar hidden" id="toolActionBar">
@@ -82,7 +107,7 @@
       </div>
       <div class="tool-action-right">
         <button class="btn btn-ghost btn-sm" id="btnClear" type="button">Clear all</button>
-        <button class="btn btn-secondary btn-sm" id="btnSplit" type="button" disabled>
+        <button class="btn {{ 'btn-primary' if mode == 'split' else 'btn-secondary' }} btn-sm" id="btnSplit" type="button" disabled>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
             <rect x="3" y="3" width="8" height="18" rx="2"/>
             <rect x="13" y="3" width="8" height="8" rx="2"/>
@@ -90,7 +115,8 @@
           </svg>
           Extract Selected
         </button>
-        <button class="btn btn-primary btn-sm" id="btnMerge" type="button" disabled>
+        <button class="btn btn-secondary btn-sm" id="btnEdit" type="button" disabled>Edit &amp; Sign</button>
+        <button class="btn {{ 'btn-secondary' if mode == 'split' else 'btn-primary' }} btn-sm" id="btnMerge" type="button" disabled>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
             <path d="M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18"/>
           </svg>

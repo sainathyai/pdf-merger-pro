@@ -22,6 +22,23 @@ def _upload_folder():
     return current_app.config['UPLOAD_FOLDER']
 
 
+def _session_dir(session_id):
+    """Folder for a file or result ID, or None if the ID is not a UUID we issued.
+
+    Every ID is a uuid4, so anything else (such as '..' or '.') is refused before
+    it can reach the file system.
+    """
+    if not isinstance(session_id, str):
+        return None
+    try:
+        canonical = str(uuid.UUID(session_id))
+    except ValueError:
+        return None
+    if canonical != session_id:
+        return None
+    return os.path.join(_upload_folder(), canonical)
+
+
 def _max_file_size():
     return current_app.config.get('MAX_FILE_SIZE', 100 * 1024 * 1024)
 
@@ -93,8 +110,8 @@ def merge():
     upload_folder = _upload_folder()
     file_paths = []
     for fid in file_ids:
-        fdir = os.path.join(upload_folder, fid)
-        if not os.path.isdir(fdir):
+        fdir = _session_dir(fid)
+        if not fdir or not os.path.isdir(fdir):
             return jsonify({'error': f'File session {fid} not found or expired'}), 404
         # Find the PDF inside the session dir
         pdfs = [f for f in os.listdir(fdir) if f.endswith('.pdf')]
@@ -128,8 +145,8 @@ def split():
     if not file_id:
         return jsonify({'error': 'file_id is required'}), 400
 
-    fdir = os.path.join(upload_folder, file_id)
-    if not os.path.isdir(fdir):
+    fdir = _session_dir(file_id)
+    if not fdir or not os.path.isdir(fdir):
         return jsonify({'error': 'File session not found or expired'}), 404
 
     pdfs = [f for f in os.listdir(fdir) if f.endswith('.pdf')]
@@ -181,8 +198,8 @@ def reorder():
     if not file_id:
         return jsonify({'error': 'file_id is required'}), 400
 
-    fdir = os.path.join(upload_folder, file_id)
-    if not os.path.isdir(fdir):
+    fdir = _session_dir(file_id)
+    if not fdir or not os.path.isdir(fdir):
         return jsonify({'error': 'File session not found or expired'}), 404
 
     pdfs = [f for f in os.listdir(fdir) if f.endswith('.pdf') and f != 'reordered.pdf']
@@ -208,10 +225,9 @@ def reorder():
 # ---------------------------------------------------------------------------
 @api_bp.route('/download/<result_id>', methods=['GET'])
 def download(result_id):
-    upload_folder = _upload_folder()
-    result_dir = os.path.join(upload_folder, result_id)
+    result_dir = _session_dir(result_id)
 
-    if not os.path.isdir(result_dir):
+    if not result_dir or not os.path.isdir(result_dir):
         return jsonify({'error': 'File not found or expired'}), 404
 
     # Find the first file (pdf or zip)
@@ -231,12 +247,8 @@ def download(result_id):
 # ---------------------------------------------------------------------------
 @api_bp.route('/files/<file_id>', methods=['DELETE'])
 def delete_file(file_id):
-    upload_folder = _upload_folder()
-    fdir = os.path.join(upload_folder, file_id)
-
-    # Security: ensure the path is inside upload_folder
-    fdir = os.path.realpath(fdir)
-    if not fdir.startswith(os.path.realpath(upload_folder)):
+    fdir = _session_dir(file_id)
+    if not fdir:
         return jsonify({'error': 'Invalid file ID'}), 400
 
     if os.path.isdir(fdir):
